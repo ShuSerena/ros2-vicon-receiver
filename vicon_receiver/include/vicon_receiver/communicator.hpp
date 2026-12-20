@@ -6,19 +6,19 @@
 #include "rclcpp/rclcpp.hpp"
 #include "vicon-datastream-sdk/DataStreamClient.h"
 #include <atomic>
-#include <mutex>
 #include <chrono>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 // #include <thread>
 #include <unistd.h>
 
-#include "geometry_msgs/msg/pose_stamped.hpp"
-#include "geometry_msgs/msg/twist_stamped.hpp"
-#include "geometry_msgs/msg/transform_stamped.hpp"
 #include "diagnostic_msgs/msg/diagnostic_status.hpp"
+#include "geometry_msgs/msg/pose_stamped.hpp"
+#include "geometry_msgs/msg/transform_stamped.hpp"
+#include "geometry_msgs/msg/twist_stamped.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 
 #include "tf2/LinearMath/Quaternion.h"
@@ -70,27 +70,28 @@ private:
   // Blackout watchdog. get_frame() blocks in ClientPull, so a dead vicon PC stops the main loop
   // entirely and nothing there can report it. This runs on its own thread so it still fires.
   double blackout_timeout_seconds = 0.02;
-  std::atomic<int64_t> last_frame_ns_{0};   // 0 = no frame yet, so connect() cannot trip it
+  std::atomic<int64_t> last_frame_ns_{0}; // 0 = no frame yet, so connect() cannot trip it
   std::atomic<bool> watchdog_running_{false};
-  bool blackout_active_ = false;         // watchdog thread only
-  double blackout_worst_silent_ = 0.0;   // longest silence in the current blackout, for recovery
+  bool blackout_active_ = false;       // watchdog thread only
+  double blackout_worst_silent_ = 0.0; // longest silence in the current blackout, for recovery
   boost::thread watchdog_thread_;
 
   rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticStatus>::SharedPtr status_publisher_;
   double origin_min_distance = 0.01;
+  // true: the world origin takes only the drone's boot position and heading, and keeps Vicon's calibrated z axis (level with gravity). false: it also takes the tilt the drone happens to sit at on the ground.
+  bool origin_yaw_only = false;
   bool origin_latched_ = false;
 
   // Vicon reports pose only - no SDK call carries velocity - so the twist is differenced here
   // from successive frames, per segment.
-  struct SegmentMotion
-  {
-    bool valid = false;                   // a previous pose is stored to difference against
-    bool filtered = false;                // the low-pass holds an estimate, not its zero init
-    unsigned int frame = 0;               // vicon frame the stored pose came from
+  struct SegmentMotion {
+    bool valid = false;     // a previous pose is stored to difference against
+    bool filtered = false;  // the low-pass holds an estimate, not its zero init
+    unsigned int frame = 0; // vicon frame the stored pose came from
     tf2::Vector3 position;
     tf2::Quaternion orientation;
-    tf2::Vector3 linear{0.0, 0.0, 0.0};   // world frame
-    tf2::Vector3 angular{0.0, 0.0, 0.0};  // body frame
+    tf2::Vector3 linear{0.0, 0.0, 0.0};  // world frame
+    tf2::Vector3 angular{0.0, 0.0, 0.0}; // body frame
   };
   map<string, SegmentMotion> motion_map; // touched only from the main loop, so unguarded
 
@@ -105,8 +106,7 @@ private:
   // an unthrottled print is both unreadable and slow enough to make the loop miss frames.
   int odom_log_interval_ms = 0;
 
-  struct VrpnTwist
-  {
+  struct VrpnTwist {
     rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr sub;
     geometry_msgs::msg::Twist latest;
     rclcpp::Time stamp{0, 0, RCL_ROS_TIME};
@@ -136,15 +136,15 @@ private:
   void watchdog_loop();
 
   // Make boot, a pose measured in the vicon frame, the origin of the world frame.
-  void latch_origin(const geometry_msgs::msg::Transform & boot);
+  void latch_origin(const geometry_msgs::msg::Transform& boot);
 
   // Difference this segment's pose against the previous frame's to fill odom's twist.
   void fill_twist(
-    const string & key, unsigned int frame_number, const geometry_msgs::msg::Pose & world_pose,
-    nav_msgs::msg::Odometry & odom);
+    const string& key, unsigned int frame_number, const geometry_msgs::msg::Pose& world_pose,
+    nav_msgs::msg::Odometry& odom);
 
   // Fill odom's twist from the newest vrpn_mocap message for this subject instead.
-  void fill_twist_from_vrpn(const string & subject, nav_msgs::msg::Odometry & odom);
+  void fill_twist_from_vrpn(const string& subject, nav_msgs::msg::Odometry& odom);
 
 public:
   Communicator();

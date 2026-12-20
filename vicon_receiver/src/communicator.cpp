@@ -20,6 +20,7 @@ Communicator::Communicator() : Node("vicon_client")
   this->declare_parameter<bool>("map_rpy_in_degrees", false);
   this->declare_parameter<std::string>("origin_subject", "");
   this->declare_parameter<double>("origin_min_distance", 0.01);
+  this->declare_parameter<bool>("origin_yaw_only", false);
   this->declare_parameter<double>("expected_rate_hz", 200.0);
   this->declare_parameter<double>("rate_warn_fraction", 0.5);
   this->declare_parameter<double>("rate_clear_fraction", 0.6);
@@ -44,6 +45,7 @@ Communicator::Communicator() : Node("vicon_client")
   this->get_parameter("map_rpy_in_degrees", map_rpy_in_degrees);
   this->get_parameter("origin_subject", origin_subject);
   this->get_parameter("origin_min_distance", origin_min_distance);
+  this->get_parameter("origin_yaw_only", origin_yaw_only);
   this->get_parameter("expected_rate_hz", expected_rate_hz);
   this->get_parameter("rate_warn_fraction", rate_warn_fraction);
   this->get_parameter("rate_clear_fraction", rate_clear_fraction);
@@ -199,15 +201,20 @@ void Communicator::publish_static_transform()
 // that transform to boot's inverse re-expresses all of them relative to boot:
 //   p_world = R_boot^T (p_vicon - p_boot),   q_world = q_boot^-1 * q_vicon
 // Boot itself therefore comes out as (0,0,0) / (0,0,0,1).
+// With origin_yaw_only, R_boot is boot's heading alone: the world z axis stays Vicon's calibrated z (level with gravity), so the drone resting tilted on the ground does not tilt the world, and boot comes out at (0,0,0) with its own small roll/pitch.
 void Communicator::latch_origin(const geometry_msgs::msg::Transform& boot)
 {
-  const tf2::Quaternion q(boot.rotation.x, boot.rotation.y, boot.rotation.z, boot.rotation.w);
+  const tf2::Quaternion q_boot(boot.rotation.x, boot.rotation.y, boot.rotation.z, boot.rotation.w);
+  tf2::Quaternion q = q_boot;
+  double boot_roll = 0.0, boot_pitch = 0.0, boot_yaw = 0.0;
+  tf2::Matrix3x3(q_boot).getRPY(boot_roll, boot_pitch, boot_yaw);
+  if (origin_yaw_only) q.setRPY(0.0, 0.0, boot_yaw);
   const tf2::Vector3 p(boot.translation.x, boot.translation.y, boot.translation.z);
 
   // Vicon reports a body it is not tracking as exactly (0,0,0) with a meaningless rotation, and
   // does not always set the Occluded flag for it. Latching that would pin the world frame to the
   // vicon origin, and a zero rotation would invert to NaN, neither of which ever recovers.
-  const double qn = q.length2();
+  const double qn = q_boot.length2();
   if (p.length2() < origin_min_distance * origin_min_distance || !std::isfinite(qn) ||
       std::abs(qn - 1.0) > 1e-3) {
     RCLCPP_WARN_THROTTLE(
@@ -228,8 +235,12 @@ void Communicator::latch_origin(const geometry_msgs::msg::Transform& boot)
   origin_latched_ = true;
 
   RCLCPP_INFO(
-    this->get_logger(), "World origin set from '%s' at vicon xyz [%.4f %.4f %.4f]",
-    origin_subject.c_str(), boot.translation.x, boot.translation.y, boot.translation.z);
+    this->get_logger(),
+    "World origin set from '%s' at vicon xyz [%.4f %.4f %.4f], heading %.2f deg; its roll %.2f / pitch "
+    "%.2f deg on the ground are %s",
+    origin_subject.c_str(), boot.translation.x, boot.translation.y, boot.translation.z,
+    boot_yaw * 180.0 / M_PI, boot_roll * 180.0 / M_PI, boot_pitch * 180.0 / M_PI,
+    origin_yaw_only ? "kept (world z = Vicon's calibrated z)" : "taken into the world frame");
 }
 
 // First-order lag, discretised for the dt actually observed so a dropped frame does not shift the
